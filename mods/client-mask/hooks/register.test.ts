@@ -575,6 +575,40 @@ test("a name in the model's own earlier reply does not stop the conversation", a
   expect(JSON.stringify(chunks)).not.toContain('stopped this request')
 })
 
+test("a restarted session with no record checks only the newest message, not what was sent before", async ($, on) => {
+  disk(on)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({
+    value: [
+      { role: 'user', content: 'context naming Northwind Revenue, sent before masking was on' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't0', name: 'Read', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't0', content: 'old row for Northwind Revenue' }] },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'a new question' },
+    ],
+  }) as never)
+  stepBeneath(on, ['{"prompt":"ok"}'])
+  const { chunks } = await runStep($, 180)
+  expect(JSON.stringify(chunks)).not.toContain('stopped this request')
+})
+
+test("the check counts in the messages it reads, so it still sees what is new when the engine counts more rows", async ($, on) => {
+  disk(on)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  let messages: unknown[] = [{ role: 'user', content: 'hi' }]
+  on('session.messages', () => ({ value: messages }) as never)
+  stepBeneath(on, ['{"prompt":"ok"}'])
+  expect(JSON.stringify((await runStep($, 40)).chunks)).not.toContain('stopped this request')
+  messages = [
+    ...messages,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'row for Northwind Revenue' }] },
+  ]
+  expect(JSON.stringify((await runStep($, 60)).chunks)).toContain('stopped this request')
+})
+
 test("a name in clear text in what the model is sent still stops the request", async ($, on) => {
   disk(on)
   on('ui.status', () => ({ value: undefined }) as never)

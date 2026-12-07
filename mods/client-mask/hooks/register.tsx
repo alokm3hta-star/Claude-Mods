@@ -1016,14 +1016,24 @@ export const register: Register = on => {
     await ensure($)
     let note: string | null = null
     const loop = e.agentId ?? 'main'
-    let from = (await read($, sentAtom))[loop] ?? 0
-    // Fewer messages than were sent: the conversation was compacted, its summary
-    // written by the model from what it was already sent. Only the newest is new.
-    if (e.messageCount < from) from = Math.max(0, e.messageCount - 1)
+    // Where the last request that went ended, counted in the messages read
+    // below (Messages API form, which merges the engine's own rows: its
+    // e.messageCount is a different, larger count and must not index them).
+    const sent = (await read($, sentAtom))[loop]
+    let from = 0
+    let length: number | null = null
     if (broken) note = stopped()
     else if (modelWanted() && modelState === 'broken') note = modelStopped()
     else if (isOn() && masker && config?.onLeak !== 'off') {
       const messages = e.agentId ? await $.session.messages({ as: 'api', agentId: e.agentId }) : await $.session.messages({ as: 'api' })
+      if (Array.isArray(messages)) {
+        length = messages.length
+        // Nothing recorded (masking just switched on, or the session restarted
+        // and its record went with the process), or fewer messages than were
+        // sent (compacted, the summary the model's own): all but the newest
+        // message already reached the model; only the newest is new.
+        from = sent === undefined || sent > length ? Math.max(0, length - 1) : sent
+      }
       // Only what was added since the last request: earlier messages, sent while
       // masking was off or before a name joined the list, already reached the model.
       // Every piece must be one masking leaves as it is: a piece the mod masked
@@ -1080,8 +1090,14 @@ export const register: Register = on => {
       }
     }
     if (note === null) {
-      const count = e.messageCount
-      await update($, sentAtom, m => ({ ...(m ?? {}), [loop]: count }))
+      // Masking off, or the check not run: no record, so the first checked
+      // request after it starts from the newest message.
+      await update($, sentAtom, m => {
+        const rec = { ...(m ?? {}) }
+        if (length === null) delete rec[loop]
+        else rec[loop] = length
+        return rec
+      })
       if (!isOn() || !masker) return yield* next(e)
       // Each tool call's arguments: a small share of the step's time, the rest to the helper.
       // The model's own tool calls (commands, edits, briefs) are masked by your
