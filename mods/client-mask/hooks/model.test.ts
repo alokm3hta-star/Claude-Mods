@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { DEFAULT_LABELS, ModelLayer, ScanCache, companySpans, machineId, publicUrl, structural, validateModel, WITHHELD_NOTE, newBudget } from './model'
+import { DEFAULT_LABELS, ModelLayer, ScanCache, companySpans, identifierWords, machineId, publicUrl, structural, validateModel, WITHHELD_NOTE, newBudget } from './model'
 import type { SpanFinder } from './model'
 import { DeadlineError } from './pii/engine'
 import { Detector } from './detect'
@@ -228,4 +228,12 @@ test('a public documentation address is left whole; any other address is masked 
   expect((await own.scan('https://docs.example-vendor.io/guide')).text).toBe('https://docs.example-vendor.io/guide')
   expect(validateModel({ allowDomains: ['docs.example.com'] })).toEqual([])
   expect(validateModel({ allowDomains: ['not a host'] })[0]).toContain('allowDomains')
+})
+
+test("a project's technical identifier stays as written; a name glued to other text is still masked", async () => {
+  const ids = identifierWords('## Pages\nx | y\n## Entities\nSAP_PROXY_ESR | a.md\nSM59 | b.md\nPriya Raman | c.md\nPriya | d.md\n## Edges\nZZ_EDGE | e.md\n')
+  expect([...ids].sort()).toEqual(['sap_proxy_esr', 'sm59'])
+  const l = layer(fake({ PROXY: 'USERNAME', ESR: 'USERNAME', SM59: 'ID_NUMBER', Priya: 'PERSON' }), null, { identifiers: ids })
+  expect((await l.scan('Use `SAP_PROXY_ESR` in SM59.')).text).toBe('Use `SAP_PROXY_ESR` in SM59.')
+  expect((await l.scan('User Priya_PROXY_ESR and Priya.')).text).toBe('User ‹PERSON›_‹USERNAME›_‹USERNAME› and ‹PERSON›.')
 })

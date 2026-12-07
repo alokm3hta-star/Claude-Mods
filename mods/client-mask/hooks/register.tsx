@@ -3,7 +3,7 @@ import type { EngineInterface, HookStream, Register, TurnStepChunk, TurnStepResu
 
 import { BINARY_FILE, KEEP_AS_IS, Masker, REMOVED, commandPaths, mapStrings, mapStringsAsync, onDiskAllowed, maskArgsJsonAsync, maskContentAsync, namesBlockedFolder, namesList, scannableParts, toolMatches, validate, writesLabel } from './mask'
 import type { Config } from './mask'
-import { DEFAULTS, DEFAULT_LABELS, MODEL_LABELS, MODELS_DIR, ModelLayer, ModelUnavailable, ScanCache, WITHHELD_NOTE, externalFinder, loadFinder, modelFiles, modelUrl, newBudget } from './model'
+import { DEFAULTS, DEFAULT_LABELS, MODEL_LABELS, MODELS_DIR, ModelLayer, ModelUnavailable, ScanCache, WITHHELD_NOTE, externalFinder, loadFinder, loadIdentifiers, modelFiles, modelUrl, newBudget } from './model'
 import type { Budget, LoadStep, Scan } from './model'
 import { MODEL_VERSION } from './pii/models'
 import { parseList, sameMeaning, tidyList } from './listfile'
@@ -241,6 +241,8 @@ const refreshModel = async ($: EngineInterface) => {
     .then(async finder => {
       // Long texts go to the helper process; without Node they are withheld instead.
       const helper = await externalFinder($, home, mc, t => finder.tokens(t)).catch(() => null)
+      // The project's technical names (an LLM Wiki's entity index), so SAP_PROXY_ESR stays as written.
+      const identifiers = cwd ? await loadIdentifiers($, `${cwd}/wiki/lookup.md`).catch(() => new Set<string>()) : new Set<string>()
       layer = new ModelLayer(finder, helper, {
         labels: mc.labels ?? DEFAULT_LABELS,
         maxTokens: mc.maxTokens ?? DEFAULTS.maxTokens,
@@ -248,6 +250,7 @@ const refreshModel = async ($: EngineInterface) => {
         allowDomains: mc.allowDomains ?? [],
         allow: [...(mc.allow ?? []), ...local, ...(cfg.keepAsIs ?? []), ...(cfg.keep ?? []).filter(k => !k.startsWith('*@'))],
         marked: t => masker?.marked(t) ?? [],
+        identifiers,
       })
       modelState = 'on'
       modelReason = null

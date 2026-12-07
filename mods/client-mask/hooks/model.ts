@@ -252,6 +252,9 @@ export type LayerOptions = {
   marked: (text: string) => [number, number][]
   // At most this many passes; a pass runs only when the one before masked something.
   passes?: number
+  // Technical identifiers of the project (lower case), such as SAP_PROXY_ESR or
+  // SM59: a span the model finds inside one of these, as a whole word, is left.
+  identifiers?: ReadonlySet<string>
 }
 
 export type LayerStats = { scans: number; tokens: number; ms: number; masked: number; withheld: number }
@@ -295,6 +298,22 @@ export class ModelLayer {
     // "Priya and Tosca" is still masked, Priya being no allowed word.
     const w = words(v).filter(x => !CONNECTORS.has(x))
     return w.length === 0 || w.every(x => this.allow.has(x))
+  }
+
+  // The span lies within one word (no white space) and that whole word, the
+  // run of letters, digits and _ / . - around it with end punctuation trimmed,
+  // is one of the project's identifiers: "PROXY" in SAP_PROXY_ESR is left;
+  // "Priya" in Priya_ADMIN is masked, Priya_ADMIN being no identifier.
+  identifier(text: string, a: number, b: number): boolean {
+    const ids = this.opts.identifiers
+    if (!ids || ids.size === 0 || /\s/.test(text.slice(a, b))) return false
+    const part = /[\p{L}\p{N}_\/.\-]/u
+    let l = a
+    let r = b
+    while (l > 0 && part.test(text[l - 1] as string)) l--
+    while (r < text.length && part.test(text[r] as string)) r++
+    const word = text.slice(l, r).replace(/^[.\-]+|[.\-]+$/g, '').toLowerCase()
+    return ids.has(word)
   }
 
   // One in-process model call at a time, in arrival order.
@@ -435,7 +454,7 @@ export class ModelLayer {
         while (a < b && /\s/.test(text[a] as string)) a++
         while (b > a && /\s/.test(text[b - 1] as string)) b--
         if (s.label === 'ID_NUMBER' || s.label === 'PHONE') [a, b] = structural(text, a, b)
-        if (a >= b || this.allowed(text.slice(a, b))) continue
+        if (a >= b || this.allowed(text.slice(a, b)) || this.identifier(text, a, b)) continue
         if (!s.whole && machineId(text, a, b, s.label)) continue
         out.push({ start: a, end: b, label: family(s.label) })
       }
@@ -589,4 +608,33 @@ export function machineId(text: string, a: number, b: number, label: string): bo
   while (s > 0 && !/\s/.test(text[s - 1] as string)) s--
   while (e < text.length && !/\s/.test(text[e] as string)) e++
   return /[/\\]/.test(text.slice(s, e))
+}
+
+// The project's technical identifiers, from the entity index of an LLM Wiki
+// (wiki/lookup.md, "## Entities": one "NAME | pages" row each). Only names that
+// look like codes are kept: one word, holding _ / or a digit, or wholly capital
+// letters and digits (SM59, ACDOCA, SAP_PROXY_ESR, PI_Integration_Developer).
+// Plain capitalised words and names of more than one word are left out, so a
+// person's name in the index never becomes an allowed word. Lower case.
+export const identifierWords = (lookup: string): Set<string> => {
+  const out = new Set<string>()
+  let inEntities = false
+  for (const line of lookup.split('\n')) {
+    if (line.startsWith('## ')) {
+      inEntities = line.startsWith('## Entities')
+      continue
+    }
+    if (!inEntities) continue
+    const bar = line.indexOf(' | ')
+    if (bar <= 0) continue
+    const name = line.slice(0, bar).trim()
+    if (/\s/.test(name) || name.length < 3) continue
+    if (/[_\/0-9]/.test(name) || /^[A-Z][A-Z0-9]+$/.test(name)) out.add(name.toLowerCase())
+  }
+  return out
+}
+
+export async function loadIdentifiers($: EngineInterface, path: string): Promise<Set<string>> {
+  if (!(await $.fs.exists(path).catch(() => false))) return new Set()
+  return identifierWords(new TextDecoder().decode(await readBytes($, path)))
 }
