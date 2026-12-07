@@ -510,29 +510,43 @@ export const maskArgsJson = (json: string, mask: (s: string) => string): string 
 // long replies also spent the check's time, so the rest went unscanned.
 // One piece per message text, tool input value, tool output or document, so
 // each is judged on its own, as it was masked.
-export const scannable = (messages: { role?: unknown; content: unknown }[]): string[] => {
-  const parts: string[] = []
+export type ScanPart = { text: string; msg: number; role: string; kind: string }
+export const scannable = (messages: { role?: unknown; content: unknown }[]): string[] => scannableParts(messages).map(p => p.text)
+// The same pieces with where each came from, for the note on a stopped request:
+// message position, role and block kind, never the text.
+export const scannableParts = (messages: { role?: unknown; content: unknown }[], first = 0): ScanPart[] => {
+  const parts: ScanPart[] = []
+  let msg = 0
+  let role = ''
+  let kind = 'text'
+  const push = (text: string) => parts.push({ text, msg, role, kind })
   const walk = (b: unknown) => {
-    if (typeof b === 'string') return void parts.push(b)
+    if (typeof b === 'string') return void push(b)
     if (!b || typeof b !== 'object') return
     const block = b as Block
     if (block.type === 'thinking' || block.type === 'redacted_thinking' || block.type === 'image') return
     if (block.type === 'document') {
       const src = block.source as { type?: string; data?: unknown } | undefined
-      if (src?.type === 'text' && typeof src.data === 'string') parts.push(src.data)
+      kind = 'document'
+      if (src?.type === 'text' && typeof src.data === 'string') push(src.data)
       return
     }
     if (block.type === 'tool_use' || block.type === 'server_tool_use') return
-    if (typeof block.text === 'string') parts.push(block.text)
+    if (block.type !== 'tool_result') kind = String(block.type ?? 'text')
+    if (typeof block.text === 'string') push(block.text)
     if (block.type === 'tool_result') {
-      if (typeof block.content === 'string') parts.push(block.content)
+      kind = 'tool_result'
+      if (typeof block.content === 'string') push(block.content)
       else if (Array.isArray(block.content)) block.content.forEach(walk)
     }
   }
-  for (const m of messages) {
-    if (m.role === 'assistant') continue
+  messages.forEach((m, i) => {
+    if (m.role === 'assistant') return
+    msg = first + i
+    role = String(m.role ?? '')
+    kind = 'text'
     Array.isArray(m.content) ? m.content.forEach(walk) : walk(m.content)
-  }
+  })
   return parts
 }
 

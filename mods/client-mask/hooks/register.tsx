@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookStream, Register, TurnStepChunk, TurnStepResult } from 'claude-code'
 
-import { BINARY_FILE, KEEP_AS_IS, Masker, REMOVED, commandPaths, mapStrings, mapStringsAsync, onDiskAllowed, maskArgsJsonAsync, maskContentAsync, namesBlockedFolder, namesList, scannable, toolMatches, validate, writesLabel } from './mask'
+import { BINARY_FILE, KEEP_AS_IS, Masker, REMOVED, commandPaths, mapStrings, mapStringsAsync, onDiskAllowed, maskArgsJsonAsync, maskContentAsync, namesBlockedFolder, namesList, scannableParts, toolMatches, validate, writesLabel } from './mask'
 import type { Config } from './mask'
 import { DEFAULTS, DEFAULT_LABELS, MODEL_LABELS, MODELS_DIR, ModelLayer, ModelUnavailable, ScanCache, WITHHELD_NOTE, externalFinder, loadFinder, modelFiles, modelUrl, newBudget } from './model'
 import type { Budget, LoadStep, Scan } from './model'
@@ -764,6 +764,14 @@ export const modelReport = async ($: EngineInterface): Promise<string> => {
   ].join('\n')
 }
 
+// The last stopped request, by position, role, kind, length and label only:
+// ~/.claude/client-mask-diag/last-block.json, so a stuck conversation can be
+// diagnosed without anyone reading what was flagged.
+const recordBlock = async ($: EngineInterface, info: unknown) => {
+  if (!home) return
+  await $.fs.write(`${home}/.claude/client-mask-diag/last-block.json`, JSON.stringify(info, null, 1)).catch(() => {})
+}
+
 const scrubHistory = ($: EngineInterface) => (home ? scrubPath($, `${home}/.claude/history.jsonl`) : Promise.resolve())
 
 export const register: Register = on => {
@@ -1021,28 +1029,40 @@ export const register: Register = on => {
       // Every piece must be one masking leaves as it is: a piece the mod masked
       // on the way in is known by its hash and passes at once; any other is
       // masked now, and if that changes it, it held something unmasked.
-      const pieces = Array.isArray(messages) ? scannable(messages.slice(from)) : []
+      const parts = Array.isArray(messages) ? scannableParts(messages.slice(from), from) : []
+      const pieces = parts.map(p => p.text)
       const hits = new Set<string>()
       let unscanned = 0
+      // Where each stopped piece sits, for diagnosis: never its text.
+      const flagged: { msg: number; role: string; kind: string; chars: number; why: string }[] = []
+      let at = -1
       // turn.step's own time is summed over the whole response, tool arguments
       // included: the check keeps well inside it and leaves long texts to the helper.
       const budget = newBudget(4000)
       for (const p of pieces) {
+        at++
+        const where = parts[at]
+        const flag = (why: string) => flagged.push({ msg: where.msg, role: where.role, kind: where.kind, chars: p.length, why })
         let r: Scan
         try {
           r = await maskFull(p, budget)
         } catch {
           unscanned++
+          flag('could not be scanned')
           continue
         }
-        if (r.withheld) unscanned++
-        else if (r.text !== p) {
+        if (r.withheld) {
+          unscanned++
+          flag(`withheld: ${r.withheld}`)
+        } else if (r.text !== p) {
           // Any change is a hit; a name removed altogether leaves no mark to name.
           const g = gained(p, r.text)
           if (g.size === 0) hits.add(REMOVED)
           for (const mark of g.keys()) hits.add(mark)
+          flag(g.size === 0 ? REMOVED : [...g.keys()].join(' '))
         }
       }
+      if (flagged.length > 0) await recordBlock($, { at: new Date(await $.clock.now()).toISOString(), agent: loop, from, messageCount: e.messageCount, messages: Array.isArray(messages) ? messages.length : -1, parts: parts.length, flagged })
       coverage.checked += pieces.length
       if (unscanned > 0) {
         note =
