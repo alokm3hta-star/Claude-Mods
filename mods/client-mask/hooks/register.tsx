@@ -1046,16 +1046,22 @@ export const register: Register = on => {
       // Where each stopped piece sits, for diagnosis: never its text.
       const flagged: { msg: number; role: string; kind: string; chars: number; why: string }[] = []
       let at = -1
-      // turn.step's own time is summed over the whole response, tool arguments
-      // included: the check keeps well inside it and leaves long texts to the helper.
-      const budget = newBudget(4000)
+      // Your list and the detectors only (owner's decision, 2026-12-07). The
+      // on-device model already ran on every text as it arrived, blocking and
+      // failing closed. Run again here it read the same text in another
+      // setting (merged rows, reminder framing) and guessed differently: an
+      // agent's name as a person, an id, a path. A stored row cannot be
+      // rewritten, so each such guess stopped the conversation for good.
+      // The list and detectors are deterministic: what passed on the way in
+      // passes here, and a name that joined the list since is still caught.
+      const m = masker
       for (const p of pieces) {
         at++
         const where = parts[at]
         const flag = (why: string) => flagged.push({ msg: where.msg, role: where.role, kind: where.kind, chars: p.length, why })
         let r: Scan
         try {
-          r = await maskFull(p, budget)
+          r = { text: m.mask(p), stable: true, found: 0 }
         } catch {
           unscanned++
           flag('could not be scanned')
