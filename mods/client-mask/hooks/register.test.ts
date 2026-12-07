@@ -558,6 +558,23 @@ test("a name in an earlier tool call of the model's does not stop the conversati
   expect(JSON.stringify(chunks)).not.toContain('stopped this request')
 })
 
+test("a name in the model's own earlier reply does not stop the conversation", async ($, on) => {
+  disk(on)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({
+    value: [
+      { role: 'user', content: 'start' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Priya Okafor, here is the Northwind Revenue deck.' }] },
+      { role: 'assistant', content: 'Plain reply naming Northwind Revenue.' },
+      { role: 'user', content: 'thanks' },
+    ],
+  }) as never)
+  stepBeneath(on, ['{"prompt":"ok"}'])
+  const { chunks } = await runStep($)
+  expect(JSON.stringify(chunks)).not.toContain('stopped this request')
+})
+
 test("a name in clear text in what the model is sent still stops the request", async ($, on) => {
   disk(on)
   on('ui.status', () => ({ value: undefined }) as never)

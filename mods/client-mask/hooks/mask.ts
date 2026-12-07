@@ -500,14 +500,17 @@ export const maskArgsJson = (json: string, mask: (s: string) => string): string 
 }
 
 // The text of a conversation the guard scans: everything but signed thinking,
-// binary media and the model's own tool calls.
-// A tool call is the model's output: whatever it carries came from the model,
-// so sending it back tells the model nothing new. The engine also keeps tool
-// calls as the model wrote them (a stored row cannot be rewritten), so scanning
-// them would stop every later request of the conversation for good.
+// binary media and the model's own messages (its replies and tool calls).
+// What the model wrote is its output: whatever it carries came from the model,
+// so sending it back tells the model nothing new. The engine also keeps those
+// rows as the model wrote them (a stored row cannot be rewritten), so scanning
+// them would stop every later request of the conversation for good: a reply
+// that greets the owner by name, or the on-device model reading code or sizes
+// in a long reply as personal data, did exactly that. Running the model over
+// long replies also spent the check's time, so the rest went unscanned.
 // One piece per message text, tool input value, tool output or document, so
 // each is judged on its own, as it was masked.
-export const scannable = (messages: { content: unknown }[]): string[] => {
+export const scannable = (messages: { role?: unknown; content: unknown }[]): string[] => {
   const parts: string[] = []
   const walk = (b: unknown) => {
     if (typeof b === 'string') return void parts.push(b)
@@ -526,7 +529,10 @@ export const scannable = (messages: { content: unknown }[]): string[] => {
       else if (Array.isArray(block.content)) block.content.forEach(walk)
     }
   }
-  for (const m of messages) Array.isArray(m.content) ? m.content.forEach(walk) : walk(m.content)
+  for (const m of messages) {
+    if (m.role === 'assistant') continue
+    Array.isArray(m.content) ? m.content.forEach(walk) : walk(m.content)
+  }
   return parts
 }
 
